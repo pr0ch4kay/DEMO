@@ -1,0 +1,128 @@
+const express = require('express');
+const { Sequelize, DataTypes } = require('sequelize');
+const cors = require('cors');
+const bcrypt = require('bcrypt');
+
+const app = express();
+const PORT = 5000;
+
+app.use(cors());
+app.use(express.json());
+
+const sequelize = new Sequelize({
+    dialect: 'sqlite',
+    storage: './database.sqlite',
+});
+
+const User = sequelize.define('User', {
+    fullName: { type: DataTypes.STRING, allowNull: false },
+    phone: { type: DataTypes.STRING, allowNull: false },
+    email: { type: DataTypes.STRING, allowNull: false, unique: true },
+    login: { type: DataTypes.STRING, allowNull: false, unique: true },
+    password: { type: DataTypes.STRING, allowNull: false },
+    status: {
+        type: DataTypes.ENUM('pending', 'approved', 'rejected', 'completed'),
+        defaultValue: 'pending',
+    },
+});
+
+const Application = sequelize.define('Application', {
+    fullName: { type: DataTypes.STRING, allowNull: false },
+    phone: { type: DataTypes.STRING, allowNull: false },
+    email: { type: DataTypes.STRING, allowNull: false },
+    address: { type: DataTypes.STRING, allowNull: false },
+    date: { type: DataTypes.STRING, allowNull: false },
+    time: { type: DataTypes.STRING, allowNull: false },
+    licenseSeries: { type: DataTypes.STRING, allowNull: false },
+    licenseNumber: { type: DataTypes.STRING, allowNull: false },
+    licenseIssueDate: { type: DataTypes.STRING, allowNull: false },
+    carBrand: { type: DataTypes.STRING, allowNull: false },
+    carModel: { type: DataTypes.STRING, allowNull: false },
+    message: { type: DataTypes.TEXT },
+});
+
+User.hasMany(Application, { foreignKey: 'userId' });
+Application.belongsTo(User, { foreignKey: 'userId' });
+
+// Регистрация пользователя
+app.post('/register', async (req, res) => {
+    try {
+        console.log('=== ПОЛУЧЕН ЗАПРОС НА РЕГИСТРАЦИЮ ===');
+        console.log('Данные:', req.body);
+
+        const { fullName, phone, email, login, password } = req.body;
+
+        if (!fullName || !phone || !email || !login || !password) {
+            console.log('Ошибка: не все поля заполнены');
+            return res.status(400).json({ message: 'Все поля обязательны' });
+        }
+
+        console.log('Проверяем логин...');
+        const candidateLogin = await User.findOne({ where: { login } });
+        if (candidateLogin) {
+            console.log('Логин уже занят:', login);
+            return res.status(400).json({ message: 'Логин уже занят' });
+        }
+
+        console.log('Проверяем email...');
+        const candidateEmail = await User.findOne({ where: { email } });
+        if (candidateEmail) {
+            console.log('Email уже занят:', email);
+            return res.status(400).json({ message: 'Email уже зарегистрирован' });
+        }
+
+        console.log('Создаем пользователя...');
+        const hashedPassword = await bcrypt.hash(password, 10);
+
+        await User.create({
+            fullName,
+            phone,
+            email,
+            login,
+            password: hashedPassword,
+        });
+
+        console.log('Пользователь создан успешно');
+        res.status(201).json({ message: 'Пользователь успешно зарегистрирован' });
+    } catch (error) {
+        console.error('ОШИБКА РЕГИСТРАЦИИ:', error);
+        res.status(500).json({ message: 'Ошибка сервера' });
+    }
+});
+
+// Логин
+app.post('/login', async (req, res) => {
+    const { login, password } = req.body;
+    if (!login || !password) {
+        return res.status(400).json({ message: 'Логин и пароль обязательны' });
+    }
+
+    try {
+        const user = await User.findOne({ where: { login } });
+        if (!user) {
+            return res.status(400).json({ message: 'Пользователь не найден' });
+        }
+
+        const validPassword = await bcrypt.compare(password, user.password);
+        if (!validPassword) {
+            return res.status(400).json({ message: 'Неверный пароль' });
+        }
+
+        res.json({ message: 'Авторизация успешна', userId: user.id });
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ message: 'Ошибка сервера' });
+    }
+});
+
+// Тестовый маршрут
+app.get('/', (req, res) => {
+    res.send('Сервер запущен и работает!');
+});
+
+// Синхронизация БД и запуск сервера
+sequelize.sync({ alter: true }).then(() => {
+    app.listen(PORT, () => {
+        console.log(`Сервер запущен на http://localhost:${PORT}`);
+    });
+});
